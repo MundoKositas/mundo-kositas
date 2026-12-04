@@ -952,6 +952,19 @@ function pintarDetalle() {
   $('detDesc').textContent = '';
   $('detPrecio').textContent = money(v.precio);
   const hayVars = a.variantes.length > 1 || a.variantes[0].nombre;
+  const conCT = a.variantes.some(x => x.color || x.talla);
+  if (conCT) {
+    const cur = a.variantes[varIdx];
+    const colores = []; a.variantes.forEach((x, i) => { const c = x.color || ''; if (!colores.some(k => k.c === c)) colores.push({ c, i, img: x.imagen, disp: false }); });
+    a.variantes.forEach(x => { const k = colores.find(k => k.c === (x.color || '')); if (x.disponible) k.disp = true; });
+    let h = '';
+    if (colores.length > 1 || colores[0].c) h += '<span class="variantes-label">Color: <b>' + esc(cur.color || '') + '</b></span><div class="variantes-row">' +
+      colores.filter(k => k.c).map(k => `<button class="var-chip ${k.c === (cur.color || '') ? 'active' : ''}" ${k.disp ? '' : 'style="opacity:.8;border-style:dashed;"'} onclick="seleccionarColor(${k.i})">${k.img ? `<img src="${esc(k.img)}" alt="" style="width:26px;height:26px;border-radius:5px;object-fit:cover;vertical-align:middle;margin-right:6px;">` : ''}${esc(k.c)}</button>`).join('') + '</div>';
+    const tallas = a.variantes.map((x, i) => ({ x, i })).filter(o => (o.x.color || '') === (cur.color || '') && o.x.talla);
+    if (tallas.length) h += '<span class="variantes-label">Talla:</span><div class="variantes-row">' +
+      tallas.map(o => `<button class="var-chip ${o.i === varIdx ? 'active' : ''}" ${o.x.disponible ? '' : 'style="opacity:.8;border-style:dashed;"'} onclick="seleccionarVar(${o.i})">${esc(o.x.talla)}${o.x.disponible ? '' : ' (sobre pedido)'}</button>`).join('') + '</div>';
+    $('secVariantes').innerHTML = h;
+  } else
   $('secVariantes').innerHTML = hayVars
     ? '<span class="variantes-label">Elige tu opción:</span><div class="variantes-row">' +
       a.variantes.map((x, i) => `<button class="var-chip ${i === varIdx ? 'active' : ''}" ${x.disponible ? '' : 'style="opacity:.8;border-style:dashed;"'} onclick="seleccionarVar(${i})">${x.imagen ? `<img src="${esc(x.imagen)}" alt="" style="width:26px;height:26px;border-radius:5px;object-fit:cover;vertical-align:middle;margin-right:6px;">` : ''}${esc(x.nombre || 'Único')}${x.disponible ? '' : ' (sobre pedido)'}</button>`).join('') + '</div>'
@@ -972,6 +985,7 @@ window.moverImg = d => { const n = imgsActuales().length; if (n < 2) return; img
   document.addEventListener('touchstart', e => { x0 = box() && box().contains(e.target) ? e.touches[0].clientX : null; }, { passive: true });
   document.addEventListener('touchend', e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 40) window.moverImg(dx < 0 ? 1 : -1); }, { passive: true }); })();
 document.addEventListener('keydown', e => { if (prodActual && document.getElementById('modalProducto') && document.getElementById('modalProducto').classList.contains('open')) { if (e.key === 'ArrowLeft') window.moverImg(-1); if (e.key === 'ArrowRight') window.moverImg(1); } });
+window.seleccionarColor = i => { const a = prodActual, t = a.variantes[varIdx].talla, col = a.variantes[i].color || ''; let k = a.variantes.findIndex(x => (x.color || '') === col && x.talla === t); varIdx = k >= 0 ? k : i; imgIdx = 0; pintarDetalle(); };
 window.seleccionarVar = i => { varIdx = i; imgIdx = 0; pintarDetalle(); };
 window.cambiarCantModal = d => { cantModal = Math.min(99, Math.max(1, cantModal + d)); pintarDetalle(); };
 window.agregarAlCarrito = () => {
