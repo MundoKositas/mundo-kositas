@@ -174,6 +174,8 @@ select.form-control{
 .prod-nombre{font-size:0.82rem;font-weight:800;color:var(--gris-dark);margin-bottom:0.2rem;
   line-height:1.3;}
 .prod-img{position:relative;}
+.badge-agotado{position:absolute;left:-6px;right:-6px;top:38%;transform:rotate(-10deg);background:#dc2626;color:#fff;font-weight:800;text-align:center;padding:5px 0;font-size:.95rem;letter-spacing:.06em;z-index:2;box-shadow:0 2px 6px rgba(0,0,0,.35);}
+.prod-card.agotado{opacity:.6;filter:grayscale(1);}
 .badge-pedido{position:absolute;left:6px;bottom:6px;right:6px;background:rgba(180,83,9,.93);color:#fff;font-size:.68rem;font-weight:800;line-height:1.2;text-align:center;border-radius:8px;padding:3px 6px;z-index:1;}
 .aviso-pedido{background:#fff7e6;border:1px solid #f59e0b;color:#92400e;border-radius:10px;padding:.55rem .7rem;font-size:.8rem;font-weight:700;margin:.5rem 0;}
 .prod-variantes{font-size:0.7rem;color:var(--gris);font-weight:600;margin-bottom:0.3rem;}
@@ -752,6 +754,11 @@ async function cargarConfig() {
   cfg = data || {};
   poblarColonias();
 }
+// Platillos que la cocina marcó como agotados hoy (restaurantes). Si la consulta falla, el catálogo sigue normal.
+let agot = new Set();
+async function cargarAgotados() {
+  try { const { data, error } = await sb.rpc('cat_agotados'); if (!error && Array.isArray(data)) agot = new Set(data); } catch (e) {}
+}
 let resArt = {};
 async function cargarResenasArticulos() {
   const { data } = await sb.rpc('cat_resenas_articulos'); resArt = {};
@@ -766,6 +773,7 @@ async function cargarCatalogo() {
     return;
   }
   cat = data;
+  await cargarAgotados();
   pintarBannerNip();
   cargarResenasArticulos();
   // precios del carrito se alinean a la lista vigente
@@ -785,6 +793,7 @@ async function refrescarCatalogo(forzar) {
     if (error || !data) return;
     ultimoRefrescoCat = Date.now();
     cat = data;
+    await cargarAgotados();
     carrito.forEach(i => { const v = buscarVariante(i.varianteId); if (v) i.precio = v.precio; });
     if (prodActual) { const n = cat.articulos.find(a => a.id === prodActual.id); if (n) prodActual = n; }
     const sc = document.querySelector('.app-content'), y = sc ? sc.scrollTop : 0;
@@ -914,19 +923,21 @@ function renderProductos(arr, contId) {
   cont.innerHTML = arr.map(a => {
     const foto = fotoDe(a);
     const disp = a.variantes.some(v => v.disponible);
+    const ago = agot.has(a.id);
     const nVars = a.variantes.filter(v => v.nombre).length;
-    return `<div class="prod-card" onclick="abrirProducto('${a.id}')">
-      <div class="prod-img">${foto ? `<img src="${esc(foto)}" loading="lazy">` : phSinFoto('width:46%;height:46%;object-fit:contain;padding:0;opacity:.45;')}${disp ? '' : `<div class="badge-pedido">📦 Sobre pedido · entrega en ${textoDias(diasPedidoDe(a))}</div>`}</div>
+    return `<div class="prod-card ${ago ? 'agotado' : ''}" onclick="abrirProducto('${a.id}')">
+      <div class="prod-img">${ago ? '<div class="badge-agotado">AGOTADO</div>' : ''}${foto ? `<img src="${esc(foto)}" loading="lazy">` : phSinFoto('width:46%;height:46%;object-fit:contain;padding:0;opacity:.45;')}${disp ? '' : `<div class="badge-pedido">📦 Sobre pedido · entrega en ${textoDias(diasPedidoDe(a))}</div>`}</div>
       <div class="prod-body"><div class="prod-nombre">${esc(a.nombre)}</div>
         ${nVars > 1 ? `<div class="prod-variantes">${nVars} opciones</div>` : ''}${estrellasHtml(a.id)}
         <div class="prod-precio">${rangoPrecio(a)}</div>
-        <button class="prod-add" ${disp ? '' : 'style="background:#b45309;"'}>${disp ? 'Ver / Agregar' : 'Pedir (sobre pedido)'}</button></div></div>`;
+        <button class="prod-add" ${ago ? 'style="background:#6b7280;"' : (disp ? '' : 'style="background:#b45309;"')}>${ago ? 'Agotado por hoy' : (disp ? 'Ver / Agregar' : 'Pedir (sobre pedido)')}</button></div></div>`;
   }).join('');
 }
 
 // ---------- Detalle ----------
 window.abrirProducto = id => {
   prodActual = cat.articulos.find(a => a.id === id); if (!prodActual) return;
+  if (agot.has(id)) { mostrarToast('🚫 ' + prodActual.nombre + ' está agotado por hoy'); prodActual = null; return; }
   varIdx = Math.max(0, prodActual.variantes.findIndex(v => v.disponible));
   cantModal = 1; imgIdx = 0;
   pintarDetalle(); abrirModal('modalProducto');
@@ -990,6 +1001,7 @@ window.seleccionarVar = i => { varIdx = i; imgIdx = 0; pintarDetalle(); };
 window.cambiarCantModal = d => { cantModal = Math.min(99, Math.max(1, cantModal + d)); pintarDetalle(); };
 window.agregarAlCarrito = () => {
   const a = prodActual, v = a.variantes[varIdx];
+  if (agot.has(a.id)) { mostrarToast('🚫 ' + a.nombre + ' está agotado por hoy'); return; }
   const ex = carrito.find(i => i.varianteId === v.id);
   if (ex) ex.cantidad = Math.min(99, ex.cantidad + cantModal);
   else carrito.push({ varianteId: v.id, prodId: a.id, nombre: a.nombre, variante: v.nombre || '', precio: v.precio, cantidad: cantModal, img: v.imagen || fotoDe(a) });
@@ -1158,6 +1170,7 @@ window.enviarPedido = async () => {
   const metodo = $('chkMetodo').value, total = subtotalCarrito() + costoEnvio();
   const pagaCon = metodo === 'efectivo' ? Number($('chkPagaCon').value) || null : null;
   if (pagaCon && pagaCon < total) return fallo('El monto con el que pagas debe cubrir el total (' + money(total) + ').');
+  { const ag = carrito.filter(i => agot.has(i.prodId)); if (ag.length) return fallo('Se agotó por hoy: ' + ag.map(i => i.nombre).join(', ') + '. Quítalo de tu carrito para continuar.'); }
   const btn = $('btnEnviarPedido'); btn.textContent = 'Enviando…'; btn.disabled = true;
   try {
     let comprobante = null; const f = $('chkComprobante').files[0];
@@ -1223,7 +1236,8 @@ window.volverAPedir = codigo => {
   const nuevos = [], faltan = [];
   (p.items || []).forEach(it => {
     const v = it.variante_id && buscarVariante(it.variante_id), a = v && articuloDeVariante(it.variante_id);
-    if (v) nuevos.push({ varianteId: v.id, prodId: a.id, nombre: a.nombre, variante: v.nombre || '', precio: v.precio, cantidad: Math.min(99, Math.max(1, Number(it.cantidad) || 1)), img: fotoDe(a) });
+    if (v && agot.has(a.id)) faltan.push(it.nombre + ' (agotado)');
+    else if (v) nuevos.push({ varianteId: v.id, prodId: a.id, nombre: a.nombre, variante: v.nombre || '', precio: v.precio, cantidad: Math.min(99, Math.max(1, Number(it.cantidad) || 1)), img: fotoDe(a) });
     else faltan.push(it.nombre);
   });
   if (!nuevos.length) { mostrarToast('Esos artículos ya no están disponibles'); return; }
