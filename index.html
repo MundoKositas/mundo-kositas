@@ -414,7 +414,7 @@ select.form-control{
       <div id="sinSesion" style="display:none;">
         <div class="empty">
           <div class="empty-icon">📱</div>
-          <p class="empty-text">Para ver tus pedidos, escribe tu teléfono y el código de tu pedido (por ejemplo MK-1001)</p>
+          <p class="empty-text">Para ver tus pedidos, escribe tu teléfono y el código de tu pedido (lo recibiste al hacerlo, por ejemplo ABC-1001)</p>
           <input type="tel" id="verTel" class="form-control" placeholder="Tu teléfono (10 dígitos)" style="margin-top:1rem;max-width:260px;">
           <input type="text" id="verCodigo" class="form-control" placeholder="Código del pedido" style="margin-top:0.5rem;max-width:260px;text-transform:uppercase;">
           <div id="verError" style="color:var(--rojo);font-size:0.8rem;font-weight:700;margin-top:0.5rem;"></div>
@@ -1249,7 +1249,7 @@ window.mostrarTab = t => {
 window.verificarPedido = async () => {
   const t = $('verTel').value.replace(/\D/g, '').slice(-10), c = $('verCodigo').value.trim().toUpperCase();
   const e = $('verError'); e.textContent = '';
-  if (t.length !== 10 || !c) { e.textContent = 'Escribe tu teléfono (10 dígitos) y el código de tu pedido, por ejemplo MK-1001.'; return; }
+  if (t.length !== 10 || !c) { e.textContent = 'Escribe tu teléfono (10 dígitos) y el código de tu pedido (lo recibiste al hacerlo).'; return; }
   // Verifica teléfono + código y deja este dispositivo autorizado para ver TODOS los pedidos de ese teléfono
   // (también los que se registren después desde la caja), sin volver a pedir el código.
   const { data: tok, error } = await sb.rpc('cat_verificar_pedido', { p_telefono: t, p_codigo: c });
