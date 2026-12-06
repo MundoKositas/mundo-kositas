@@ -1298,7 +1298,7 @@ async function cargarMisPedidos() {
 }
 function cardPedido(p, pend) {
   const B = { nuevo: ['b-nuevo', '🆕 Recibido'], capturado: ['b-aceptado', '✅ Confirmado'], asignado: ['b-asignado', '🚴 En camino'],
-              entregado: ['b-entregado', '📦 Entregado'], noentregado: ['b-cancelado', '⚠️ No entregado'], cancelado: ['b-cancelado', '❌ Cancelado'] };
+              surtido: ['b-entregado', '✅ Listo para recoger en tienda'], entregado: ['b-entregado', '📦 Entregado'], noentregado: ['b-cancelado', '⚠️ No entregado'], cancelado: ['b-cancelado', '❌ Cancelado'] };
   const b = B[p.estado] || ['', p.estado];
   const fecha = p.creado_en ? new Date(p.creado_en).toLocaleDateString('es-MX', { day: '2-digit', month: 'short' }) : '';
   const prods = (p.items || []).map(i => `${i.cantidad} x ${i.nombre}`).join(' · ');
