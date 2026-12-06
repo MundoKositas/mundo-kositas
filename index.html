@@ -568,7 +568,11 @@ select.form-control{
         <label class="form-label">Fecha de entrega</label>
         <input type="date" id="chkFecha" class="form-control">
       </div>
-      <div class="form-row">
+      <div class="form-group" id="chkVentanasBox" style="display:none;">
+        <label class="form-label">Horario de entrega</label>
+        <div id="chkVentanas" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+      </div>
+      <div class="form-row" id="chkHoraLibre">
         <div class="form-group">
           <label class="form-label">Hora desde</label>
           <input type="time" id="chkHoraDesde" class="form-control">
@@ -1062,7 +1066,8 @@ window.abrirCheckout = () => {
   if (yaCerroHoy() && $('chkFecha').value === hoyISO()) { $('chkFecha').value = mananaISO(); mostrarToast('Ya cerramos entregas de hoy: tu pedido quedó para mañana 📅'); }
   actualizarHintHorario();
   actualizarResumenCheckout(); abrirModal('modalCheckout');
-  refrescarCatalogo(true).then(() => { aplicarFechaMinima(); actualizarResumenCheckout(); });
+  cargarVentanas();
+  refrescarCatalogo(true).then(() => { const antes = $('chkFecha').value; aplicarFechaMinima(); if ($('chkFecha').value !== antes) { $('chkHoraDesde').value = ''; $('chkHoraHasta').value = ''; cargarVentanas(); } actualizarResumenCheckout(); });
 };
 // Fecha mínima de entrega = hoy + días del artículo sobre pedido que más tarda
 function aplicarFechaMinima() {
@@ -1126,6 +1131,28 @@ async function comprimirImagen(file, maxPx = 600, calidad = 0.8) {
     r.onerror = reject; r.readAsDataURL(file);
   });
 }
+// Horarios por botón (Admin → Reparto → Horarios de entrega). Si la empresa no los configuró, todo sigue como siempre (hora libre).
+let ventDia = null;
+const horaTxt = h => { const n = parseInt(String(h).slice(0, 2), 10); return (n % 12 || 12) + (n < 12 ? ' am' : ' pm'); };
+async function cargarVentanas() {
+  const f = $('chkFecha').value || hoyISO(), pedida = f;
+  try { const { data } = await sb.rpc('cat_ventanas', { p_fecha: f }); if (pedida === ($('chkFecha').value || hoyISO())) ventDia = data || null; } catch (e) { ventDia = null; }
+  pintarVentanas();
+}
+const modoVentanas = () => !!(ventDia && ventDia.modo === 'ventanas');
+function pintarVentanas() {
+  const box = $('chkVentanasBox'), libre = $('chkHoraLibre');
+  if (!modoVentanas()) { box.style.display = 'none'; libre.style.display = ''; actualizarHintHorario(); return; }
+  libre.style.display = 'none'; box.style.display = '';
+  const sel = $('chkHoraDesde').value + '-' + $('chkHoraHasta').value, lista = ventDia.ventanas || [];
+  if (ventDia.cerrado || !lista.length) {
+    $('chkVentanas').innerHTML = '<p style="margin:0;color:var(--rojo);font-weight:700;font-size:.85rem;">' + (ventDia.cerrado ? 'Ese día no hay reparto.' : 'Ya no hay horarios disponibles para esta fecha.') + ' Elige otra fecha 📅</p>';
+  } else {
+    $('chkVentanas').innerHTML = lista.map(v => '<button type="button" class="btn-sm ' + ((v.desde + '-' + v.hasta) === sel ? 'btn-sm-verde' : 'btn-sm-gris') + '" ' + (v.lleno ? 'disabled' : '') + ' data-d="' + v.desde + '" data-h="' + v.hasta + '" style="padding:10px 14px;font-size:.9rem;' + (v.lleno ? 'opacity:.5;' : '') + '">' + horaTxt(v.desde) + ' – ' + horaTxt(v.hasta) + (v.lleno ? ' · Lleno' : '') + '</button>').join('');
+    $('chkVentanas').querySelectorAll('button[data-d]').forEach(b => b.addEventListener('click', () => { $('chkHoraDesde').value = b.dataset.d; $('chkHoraHasta').value = b.dataset.h; pintarVentanas(); actualizarResumenCheckout(); }));
+  }
+  actualizarHintHorario();
+}
 // Horario de entrega configurado en Admin → Reparto → Datos del servicio
 function rangoEntrega(fechaISO) {
   const f = fechaISO ? new Date(fechaISO + 'T12:00:00') : new Date(), dom = f.getDay() === 0;
@@ -1134,9 +1161,16 @@ function rangoEntrega(fechaISO) {
 }
 const mananaISO = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const horaAhora = () => { const n = new Date(); return String(n.getHours()).padStart(2, '0') + ':' + String(n.getMinutes()).padStart(2, '0'); };
-function yaCerroHoy() { const r = rangoEntrega(hoyISO()); return !!(r && horaAhora() >= r.hasta); }
-window.elegirManana = () => { $('chkFecha').value = mananaISO() < fechaMinimaCarrito() ? fechaMinimaCarrito() : mananaISO(); $('chkHoraDesde').value = ''; $('chkHoraHasta').value = ''; actualizarHintHorario(); actualizarResumenCheckout(); };
+function yaCerroHoy() { if (modoVentanas()) return false; const r = rangoEntrega(hoyISO()); return !!(r && horaAhora() >= r.hasta); }
+window.elegirManana = () => { $('chkFecha').value = mananaISO() < fechaMinimaCarrito() ? fechaMinimaCarrito() : mananaISO(); $('chkHoraDesde').value = ''; $('chkHoraHasta').value = ''; cargarVentanas(); actualizarHintHorario(); actualizarResumenCheckout(); };
 function errorHorario() {
+  if (modoVentanas()) {
+    if (ventDia.cerrado) return 'Ese día no hay reparto. Elige otra fecha.';
+    if (!(ventDia.ventanas || []).some(v => !v.lleno)) return 'Ya no hay horarios disponibles para esta fecha. Elige otra fecha.';
+    if (!$('chkHoraDesde').value) return 'Elige un horario de entrega.';
+    if (!(ventDia.ventanas || []).some(v => !v.lleno && v.desde === $('chkHoraDesde').value && v.hasta === $('chkHoraHasta').value)) return 'Ese horario ya no está disponible. Elige otro.';
+    return '';
+  }
   if ($('chkFecha').value === hoyISO() && yaCerroHoy()) return 'Ya cerramos las entregas de hoy (hasta las ' + rangoEntrega(hoyISO()).hasta + '). Puedes programar tu pedido para mañana.';
   const r = rangoEntrega($('chkFecha').value); if (!r) return '';
   const d = $('chkHoraDesde').value, h = $('chkHoraHasta').value;
@@ -1147,6 +1181,7 @@ function errorHorario() {
   return '';
 }
 function actualizarHintHorario() {
+  if (modoVentanas()) { const h0 = $('chkHorarioHint'); if (h0) h0.textContent = ''; return; }
   const r = rangoEntrega($('chkFecha').value); let hint = $('chkHorarioHint');
   if (!hint) { hint = document.createElement('p'); hint.id = 'chkHorarioHint'; hint.style.cssText = 'font-size:.78rem;font-weight:700;margin:4px 0 8px;'; const box = $('chkHoraHasta').parentElement; (box.parentElement || box).insertAdjacentElement('afterend', hint); }
   ['chkHoraDesde', 'chkHoraHasta'].forEach(id => { if (r) { $(id).min = r.desde; $(id).max = r.hasta; } else { $(id).removeAttribute('min'); $(id).removeAttribute('max'); } });
@@ -1157,6 +1192,7 @@ function actualizarHintHorario() {
   hint.textContent = e || (r ? `🕒 Horario de entrega ${r.dom ? 'domingos' : 'entre semana'}: ${r.desde} a ${r.hasta}` : '');
 }
 ['chkFecha', 'chkHoraDesde', 'chkHoraHasta'].forEach(id => $(id).addEventListener('change', actualizarHintHorario));
+$('chkFecha').addEventListener('change', () => { if (modoVentanas()) { $('chkHoraDesde').value = ''; $('chkHoraHasta').value = ''; } cargarVentanas(); });
 window.enviarPedido = async () => {
   const err = $('chkError'); err.classList.remove('show');
   const fallo = m => { err.textContent = m; err.classList.add('show'); err.scrollIntoView({ block: 'nearest' }); };
