@@ -521,8 +521,10 @@ select.form-control{
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" id="btnModDom" class="btn-sm btn-sm-verde" style="padding:10px 14px;" onclick="setModalidad('domicilio')">🛵 A domicilio</button>
           <button type="button" id="btnModTienda" class="btn-sm btn-sm-gris" style="padding:10px 14px;" onclick="setModalidad('tienda')">🏪 Recoger en tienda</button>
+          <button type="button" id="btnModRuta" class="btn-sm btn-sm-gris" style="padding:10px 14px;display:none;" onclick="setModalidad('ruta')">🚚 Punto de entrega</button>
         </div>
         <div id="tiendaDir" style="display:none;margin-top:6px;font-size:.85rem;font-weight:700;color:var(--gris-dark);"></div>
+        <div id="bloqueRuta" style="display:none;margin-top:8px;"><label class="form-label">Elige tu punto de entrega</label><div id="listaParadas"></div></div>
       </div>
       <div id="bloqueDomicilio">
       <div class="form-group" id="grpMisDom" style="display:none;">
@@ -1065,6 +1067,7 @@ function poblarColonias() {
 function coloniaElegida() { return $('chkColonia').value || $('chkColoniaOtra').value.trim(); }
 function costoEnvio() {
   if (modalidad === 'tienda') return 0;
+  if (modalidad === 'ruta') { const pa = paradas.find(x => x.id === paradaSel); return pa ? Number(pa.costo_envio) || 0 : 0; }
   const col = norm(coloniaElegida());
   const z = (cfg.zonas || []).find(z => (z.colonias || []).some(c => norm(c) === col));
   return z ? Number(z.costo) : Number(cfg.envio_base || 35);
@@ -1082,9 +1085,8 @@ window.abrirCheckout = () => {
   if (yaCerroHoy() && $('chkFecha').value === hoyISO()) { $('chkFecha').value = mananaISO(); mostrarToast('Ya cerramos entregas de hoy: tu pedido quedó para mañana 📅'); }
   actualizarHintHorario();
   actualizarResumenCheckout(); abrirModal('modalCheckout');
-  $('grpModalidad').style.display = cfg.recoger_tienda ? '' : 'none';
-  if (!cfg.recoger_tienda) modalidad = 'domicilio';
-  setModalidad(modalidad);
+  actualizarModalidades();
+  cargarParadas().then(actualizarModalidades);
   refrescarCatalogo(true).then(() => { prepararFechaYVentanas(); });
 };
 // Fecha mínima de entrega = hoy + días del artículo sobre pedido que más tarda
@@ -1123,9 +1125,9 @@ window.elegirMiDomicilio = () => {
 function actualizarResumenCheckout() {
   const sub = subtotalCarrito(); envioActual = costoEnvio(); const total = sub + envioActual;
   $('zonaDetectada').style.display = coloniaElegida() ? 'block' : 'none';
-  $('zonaBadge').textContent = '🚚 Envío: ' + money(envioActual); if (modalidad === 'tienda') $('zonaDetectada').style.display = 'none';
+  $('zonaBadge').textContent = '🚚 Envío: ' + money(envioActual); if (modalidad !== 'domicilio') $('zonaDetectada').style.display = 'none';
   $('chkResumen').innerHTML = `<div class="resumen-row"><span>Productos (${carrito.reduce((s, i) => s + i.cantidad, 0)})</span><span>${money(sub)}</span></div>
-    <div class="resumen-row"><span>${modalidad === 'tienda' ? 'Recoger en tienda' : 'Envío a domicilio'}</span><span>${modalidad === 'tienda' ? 'Sin costo' : money(envioActual)}</span></div>
+    <div class="resumen-row"><span>${modalidad === 'tienda' ? 'Recoger en tienda' : modalidad === 'ruta' ? 'Envío al punto de entrega' : 'Envío a domicilio'}</span><span>${(modalidad === 'tienda' || (modalidad === 'ruta' && !envioActual)) ? 'Sin costo' : money(envioActual)}</span></div>
     <div class="resumen-row resumen-total"><span>Total</span><span>${money(total)}</span></div>`;
   const pg = Number($('chkPagaCon').value);
   $('chkCambio').textContent = (pg && pg >= total) ? 'Tu cambio: ' + money(pg - total) : '';
@@ -1151,15 +1153,37 @@ async function comprimirImagen(file, maxPx = 600, calidad = 0.8) {
   });
 }
 // Horarios por botón (Admin → Reparto → Horarios de entrega). Si la empresa no los configuró, todo sigue como siempre (hora libre).
-let ventDia = null, modalidad = 'domicilio';
+let ventDia = null, modalidad = 'domicilio', paradas = [], paradaSel = null;
+async function cargarParadas() {
+  try { const { data } = await sb.rpc('cat_paradas'); paradas = Array.isArray(data) ? data : []; } catch (e) { paradas = []; }
+  if (paradaSel && !paradas.some(p => p.id === paradaSel && !p.lleno)) paradaSel = null;
+}
+function actualizarModalidades() {
+  $('grpModalidad').style.display = (cfg.recoger_tienda || paradas.length) ? '' : 'none';
+  $('btnModTienda').style.display = cfg.recoger_tienda ? '' : 'none';
+  $('btnModRuta').style.display = paradas.length ? '' : 'none';
+  if ((modalidad === 'tienda' && !cfg.recoger_tienda) || (modalidad === 'ruta' && !paradas.length)) modalidad = 'domicilio';
+  setModalidad(modalidad);
+}
+const fechaCorta = f => new Date(f + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
+const hCorta = h => { const [H, M] = String(h).split(':'); const n = Number(H); return (n % 12 || 12) + (M && M !== '00' ? ':' + M : '') + (n < 12 ? ' am' : ' pm'); };
+function pintarParadas() {
+  const c = $('listaParadas'); if (!c) return;
+  c.innerHTML = paradas.map(p => `<button type="button" class="btn-sm ${p.id === paradaSel ? 'btn-sm-verde' : 'btn-sm-gris'}" ${p.lleno ? 'disabled' : ''} onclick="elegirParada('${p.id}')" style="display:block;width:100%;text-align:left;padding:10px 12px;margin-bottom:6px;border-radius:12px;">
+    <b>📅 ${esc(fechaCorta(p.fecha))} · ${hCorta(p.hora_desde)} a ${hCorta(p.hora_hasta)}</b><br>📍 ${esc(p.lugar)} — ${esc(p.direccion)}<br><small>${Number(p.costo_envio) > 0 ? 'Envío ' + money(p.costo_envio) : 'Sin costo de envío'}${p.nota ? ' · ' + esc(p.nota) : ''}${p.lleno ? ' · LLENO' : ''}</small></button>`).join('') || '<p style="font-size:.85rem;">No hay puntos de entrega programados.</p>';
+}
+window.elegirParada = id => { paradaSel = id; pintarParadas(); actualizarResumenCheckout(); };
 window.setModalidad = m => {
-  modalidad = (m === 'tienda' && cfg.recoger_tienda) ? 'tienda' : 'domicilio';
-  const t = modalidad === 'tienda';
-  $('btnModDom').className = 'btn-sm ' + (t ? 'btn-sm-gris' : 'btn-sm-verde'); $('btnModTienda').className = 'btn-sm ' + (t ? 'btn-sm-verde' : 'btn-sm-gris');
-  $('bloqueDomicilio').style.display = t ? 'none' : '';
+  modalidad = (m === 'tienda' && cfg.recoger_tienda) ? 'tienda' : (m === 'ruta' && paradas.length) ? 'ruta' : 'domicilio';
+  const t = modalidad === 'tienda', r = modalidad === 'ruta';
+  $('btnModDom').className = 'btn-sm ' + (t || r ? 'btn-sm-gris' : 'btn-sm-verde'); $('btnModTienda').className = 'btn-sm ' + (t ? 'btn-sm-verde' : 'btn-sm-gris'); $('btnModRuta').className = 'btn-sm ' + (r ? 'btn-sm-verde' : 'btn-sm-gris');
+  $('bloqueDomicilio').style.display = (t || r) ? 'none' : '';
+  $('bloqueRuta').style.display = r ? 'block' : 'none'; if (r) pintarParadas();
+  $('chkFecha').closest('.form-group').style.display = r ? 'none' : '';
   $('tiendaDir').style.display = t ? 'block' : 'none'; $('tiendaDir').textContent = t ? '📍 Recoge en: ' + (cfg.direccion || 'nuestra tienda') : '';
   $('lblFecha').textContent = t ? 'Fecha para recoger' : 'Fecha de entrega'; $('lblHorario').textContent = t ? 'Horario para recoger' : 'Horario de entrega';
   $('chkHoraDesde').value = ''; $('chkHoraHasta').value = '';
+  if (r) { $('chkVentanasBox').style.display = 'none'; $('chkHoraLibre').style.display = 'none'; actualizarResumenCheckout(); return; }
   prepararFechaYVentanas(); actualizarResumenCheckout();
 };
 const horaTxt = h => { const n = parseInt(String(h).slice(0, 2), 10); return (n % 12 || 12) + (n < 12 ? ' am' : ' pm'); };
@@ -1248,10 +1272,11 @@ window.enviarPedido = async () => {
   const nombre = $('chkNombre').value.trim(), t = $('chkTel').value.replace(/\D/g, '').slice(-10), dom = $('chkDomicilio').value.trim(), col = coloniaElegida();
   if (nombre.length < 2) return fallo('Escribe tu nombre.');
   if (t.length !== 10) return fallo('Ingresa tu número de WhatsApp (10 dígitos).');
-  if (modalidad !== 'tienda' && !dom) return fallo('Ingresa tu domicilio.');
-  if (modalidad !== 'tienda' && !col) return fallo('Selecciona o escribe tu colonia.');
-  if (($('chkFecha').value || hoyISO()) < fechaMinimaCarrito()) { aplicarFechaMinima(); return fallo('Por tus artículos sobre pedido, la entrega más pronto es el ' + fechaMinimaCarrito() + '. Elige esa fecha o una posterior.'); }
-  const eh = errorHorario(); if (eh) { actualizarHintHorario(); return fallo(eh); }
+  if (modalidad === 'domicilio' && !dom) return fallo('Ingresa tu domicilio.');
+  if (modalidad === 'domicilio' && !col) return fallo('Selecciona o escribe tu colonia.');
+  if (modalidad === 'ruta') { const pa = paradas.find(x => x.id === paradaSel); if (!pa) return fallo('Elige tu punto de entrega.'); if (pa.fecha < fechaMinimaCarrito()) return fallo('Por tus artículos sobre pedido, esa parada queda muy pronto. Elige una parada del ' + fechaMinimaCarrito() + ' o posterior.'); }
+  if (modalidad !== 'ruta' && ($('chkFecha').value || hoyISO()) < fechaMinimaCarrito()) { aplicarFechaMinima(); return fallo('Por tus artículos sobre pedido, la entrega más pronto es el ' + fechaMinimaCarrito() + '. Elige esa fecha o una posterior.'); }
+  const eh = modalidad === 'ruta' ? '' : errorHorario(); if (eh) { actualizarHintHorario(); return fallo(eh); }
   const metodo = $('chkMetodo').value, total = subtotalCarrito() + costoEnvio();
   const pagaCon = metodo === 'efectivo' ? Number($('chkPagaCon').value) || null : null;
   if (pagaCon && pagaCon < total) return fallo('El monto con el que pagas debe cubrir el total (' + money(total) + ').');
@@ -1261,14 +1286,14 @@ window.enviarPedido = async () => {
     let comprobante = null; const f = $('chkComprobante').files[0];
     if (metodo === 'transferencia' && f) { try { comprobante = await comprimirImagen(f); } catch(e) {} }
     const { data, error } = await sb.rpc('cat_crear_pedido', { p: {
-      nombre, telefono: t, domicilio: modalidad === 'tienda' ? '' : dom, colonia: modalidad === 'tienda' ? '' : col, modalidad, metodo_pago: metodo, paga_con: pagaCon, comprobante,
+      nombre, telefono: t, domicilio: modalidad === 'domicilio' ? dom : '', colonia: modalidad === 'domicilio' ? col : '', modalidad, parada_id: modalidad === 'ruta' ? paradaSel : null, metodo_pago: metodo, paga_con: pagaCon, comprobante,
       fecha_entrega: $('chkFecha').value || null, hora_desde: $('chkHoraDesde').value || null, hora_hasta: $('chkHoraHasta').value || null,
       notas: $('chkNotas').value.trim(), nip_tokens: nipTokens(), items: carrito.map(i => ({ variante_id: i.varianteId, cantidad: i.cantidad })) } });
     if (error) throw error;
     pixelEvento('Purchase', { content_type:'product', content_ids: carrito.map(i=>i.varianteId), num_items: carrito.reduce((n,i)=>n+i.cantidad,0), value: Number(data.total)||total, currency:'MXN' });
     tel = t; lsSet('mk_tel', tel); if (data.token) agregarLista('mk_tokens', data.token); $('headerSaludo').textContent = '📱 ' + tel;
     const resumen = (data.items || []).map(i => `${i.cantidad} x ${i.nombre}`).join('\n');
-    const msg = `Hola, acabo de hacer el pedido ${data.codigo} en el catálogo 🛍️\n${resumen}\nTotal: ${money(data.total)} (envío ${money(data.costo_envio)})\nPago: ${metodo === 'efectivo' ? 'efectivo' : 'transferencia'}\nMi nombre: ${nombre}${modalidad === 'tienda' ? '\n🏪 Paso a recoger a la tienda' : ''}`;
+    const msg = `Hola, acabo de hacer el pedido ${data.codigo} en el catálogo 🛍️\n${resumen}\nTotal: ${money(data.total)} (envío ${money(data.costo_envio)})\nPago: ${metodo === 'efectivo' ? 'efectivo' : 'transferencia'}\nMi nombre: ${nombre}${modalidad === 'tienda' ? '\n🏪 Paso a recoger a la tienda' : ''}${modalidad === 'ruta' ? '\n🚚 Punto de entrega: ' + ((paradas.find(x => x.id === paradaSel) || {}).lugar || '') : ''}`;
     $('exitoCodigo').textContent = data.codigo;
     $('exitoWa').href = 'https://wa.me/52' + String(cfg.telefono || '').replace(/\D/g, '') + '?text=' + encodeURIComponent(msg);
     carrito = []; guardarCarrito(); cerrarModal('modalCheckout'); abrirModal('modalExito');
@@ -1306,7 +1331,7 @@ function cardPedido(p, pend) {
     <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:0.4rem;gap:0.5rem;">
       <div style="font-weight:800;font-size:0.9rem;">${esc(p.codigo)}<div style="font-weight:600;font-size:0.78rem;color:var(--gris);">${esc(prods)}</div></div>
       <span class="badge ${b[0]}">${b[1]}</span></div>
-    <div style="font-size:0.78rem;color:var(--gris);font-weight:600;">📍 ${esc(p.domicilio)}, ${esc(p.colonia)}</div>
+    <div style="font-size:0.78rem;color:var(--gris);font-weight:600;">📍 ${esc(p.domicilio)}${p.colonia === 'RUTA' ? '' : ', ' + esc(p.colonia)}</div>
     ${p.motivo_no_entrega && (p.estado === 'noentregado' || p.estado === 'cancelado') ? `<div style="font-size:0.78rem;color:var(--rojo);font-weight:700;margin-top:0.2rem;">⚠️ No se pudo entregar: ${esc(p.motivo_no_entrega)}</div>` : ''}
     ${p.hora_desde ? `<div style="font-size:0.78rem;color:var(--gris);font-weight:600;">⏰ ${esc(p.hora_desde)} – ${esc(p.hora_hasta || '')}</div>` : ''}
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.4rem;">

@@ -90,6 +90,16 @@ button{cursor:pointer;font-family:var(--font);}
 .pc-pago{font-size:0.75rem;color:var(--gris);font-weight:700;}
 .pc-acciones{display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem;}
 
+/* PARADAS (RUTA MÓVIL) */
+.parada-card{background:white;border-radius:var(--radius);padding:1rem;margin-bottom:0.9rem;
+  box-shadow:var(--shadow);border-left:4px solid var(--morado);}
+.parada-card.encamino{border-left-color:var(--verde);}
+.pa-titulo{font-weight:900;font-size:1rem;}
+.pa-lugar{font-weight:800;font-size:0.9rem;margin-top:0.2rem;}
+.pa-dir{font-size:0.8rem;color:var(--gris);font-weight:600;}
+.pa-cliente{display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;
+  padding:0.55rem 0;border-top:1px solid var(--gris-light);font-size:0.82rem;font-weight:700;}
+
 /* BOTONES */
 .btn-sm{display:inline-flex;align-items:center;gap:0.3rem;padding:0.5rem 0.9rem;
   border:none;border-radius:999px;font-size:0.8rem;font-weight:700;cursor:pointer;
@@ -191,6 +201,7 @@ button{cursor:pointer;font-family:var(--font);}
 
     <!-- PEDIDOS -->
     <div id="pagPedidos">
+      <div id="listaParadas"></div>
       <div class="aviso-futuros" id="avisoPedidosFuturos"></div>
       <div id="listaMisPedidos"><div class="loading">Cargando pedidos…</div></div>
     </div>
@@ -257,7 +268,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => '$' + (Number(n) || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const token = new URLSearchParams(location.search).get('token');
-let datos = null, timer = null, nombreRep = 'Repartidor';
+let datos = null, timer = null, nombreRep = 'Repartidor', paradas = [];
 const hoyLocal = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const claveRuta = 'mk_ruta_' + (token || '').slice(0, 12) + '_' + hoyLocal();
 function leerRuta() { try { const a = JSON.parse(localStorage.getItem(claveRuta) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
@@ -284,6 +295,7 @@ async function cargar(primera) {
     $('cargando').style.display = 'none'; $('appRep').classList.add('visible');
   }
   renderPedidos();
+  await cargarParadas();
 }
 function pedidosOrdenados() { return rutaOrden.map(id => datos.pedidos.find(p => p.id === id)).filter(Boolean); }
 function textoItems(p) { return (p.items || []).map(it => it.nombre + (it.cantidad > 1 ? ' x' + it.cantidad : '')).join(' · ') || '—'; }
@@ -347,11 +359,13 @@ window.moverRuta = (idx, dir) => {
 const MSG_DEF = {
   entregado: '📦 ¡Entregado! Gracias [Nombre] 💛\nFue un gusto atenderte en Mundo Kositas 🏠\n¿Todo llegó bien? Escríbenos 😊\n\n⭐ ¿Cómo estuvo tu experiencia?\nCalifica nuestro servicio aquí 👇\n[Link]',
   noEntregado: 'Hola [Nombre], pasamos a dejar tu pedido [Codigo] de Mundo Kositas 🛵 pero no fue posible entregarlo.\nMotivo: [Motivo]\n\nSi todavía lo quieres, respóndenos por aquí y lo volvemos a programar 😊',
+  paradaEnCamino: '🚚 Hola [Nombre], ya voy en camino a [Lugar] ([Direccion]) con tu pedido [Codigo].\nTotal a pagar: $[Total]\nTe espero en el horario acordado: [Horario] 😊',
 };
 function plantilla(clave) { const m = datos && datos.mensajes && datos.mensajes[clave]; return String(m || MSG_DEF[clave]); }
 function armarMensaje(txt, v) {
   return String(txt).replace(/\[Nombre\]/gi, v.nombre || '').replace(/\[Productos\]/gi, v.productos || '').replace(/\[Total\]/gi, v.total || '').replace(/\[Codigo\]/gi, v.codigo || '')
-    .replace(/\[Minutos\]/gi, v.minutos || '').replace(/\[Motivo\]/gi, v.motivo || '').replace(/\[Link\]/gi, v.link || '').replace(/\\n/g, '\n');
+    .replace(/\[Minutos\]/gi, v.minutos || '').replace(/\[Motivo\]/gi, v.motivo || '').replace(/\[Link\]/gi, v.link || '')
+    .replace(/\[Lugar\]/gi, v.lugar || '').replace(/\[Direccion\]/gi, v.direccion || '').replace(/\[Horario\]/gi, v.horario || '').replace(/\\n/g, '\n');
 }
 function abrirWhatsApp(tel, texto) { window.open('https://wa.me/52' + String(tel).replace(/\D/g, '').slice(-10) + '?text=' + encodeURIComponent(texto), '_blank'); }
 
@@ -418,6 +432,58 @@ window.voyEnCamino = async id => {
   sb.rpc('rep_marcar', { p_token: token, p_pedido_id: id, p_accion: 'camino' });
   abrirWhatsApp(p.telefono, msg);
   if (btn) { btn.textContent = '🚀 Voy en camino'; btn.disabled = false; }
+};
+
+// ---------- Ruta móvil: paradas ----------
+const hTxt = h => { const [H, M] = String(h || '').split(':'); const n = Number(H); return (n % 12 || 12) + (M && M !== '00' ? ':' + M : '') + (n < 12 ? ' am' : ' pm'); };
+async function cargarParadas() {
+  const { data, error } = await sb.rpc('rep_paradas', { p_token: token });
+  if (error) { paradas = []; } else { paradas = (data && data.paradas) || []; if (data && data.mensajes && datos) datos.mensajes = Object.assign({}, datos.mensajes || {}, data.mensajes); }
+  renderParadas();
+}
+function renderParadas() {
+  const c = $('listaParadas'); if (!paradas.length) { c.innerHTML = ''; return; }
+  c.innerHTML = '<div style="font-weight:900;font-size:0.9rem;margin-bottom:0.5rem;">🚚 Mis paradas de ruta</div>' + paradas.map(pa => {
+    const enCamino = pa.estado === 'en_camino', pend = pa.pedidos.filter(p => p.estado === 'asignado').length;
+    const fecha = pa.fecha === hoyLocal() ? 'Hoy' : new Date(pa.fecha + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
+    const mapsQ = encodeURIComponent(pa.lugar + ' ' + pa.direccion + ' Durango');
+    const clientes = pa.pedidos.length ? pa.pedidos.map(p => `<div class="pa-cliente">
+        <span>👤 ${esc(p.nombre || '')} · ${esc(p.codigo)} · ${money(p.total)} ${p.metodo_pago === 'transferencia' ? '🏦' : '💵'}</span>
+        <span style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+          ${p.estado === 'asignado' ? `${enCamino && p.telefono ? `<button class="btn-sm" style="background:#25D366;color:white;" onclick="avisarParada('${pa.id}','${p.id}')">💬 Avisar</button>` : ''}<button class="btn-sm btn-verde" onclick="marcarEntregado('${p.id}')">✅ Entregado</button><button class="btn-sm btn-rojo" onclick="abrirNoEntregado('${p.id}')">⚠️ No</button>`
+            : p.estado === 'entregado' ? '<b style="color:var(--verde);">✔ Entregado</b>' : '<b style="color:var(--rojo);">⚠️ No entregado</b>'}
+        </span></div>`).join('') : '<div class="pa-dir" style="margin-top:0.5rem;">Aún no hay pedidos asignados en esta parada.</div>';
+    return `<div class="parada-card ${enCamino ? 'encamino' : ''}">
+      <div class="pa-titulo">${esc(fecha)} · ${hTxt(pa.hora_desde)} a ${hTxt(pa.hora_hasta)}${enCamino ? ' · 🚚 EN CAMINO' : ''}</div>
+      <div class="pa-lugar">📍 ${esc(pa.lugar)}</div><div class="pa-dir">${esc(pa.direccion)}${pa.nota ? ' · ' + esc(pa.nota) : ''}</div>
+      <div class="pc-acciones">
+        ${!enCamino ? `<button class="btn-sm btn-verde" onclick="paradaCamino('${pa.id}')">🚚 Voy en camino a esta parada</button>` : `<button class="btn-sm btn-azul" onclick="paradaCerrar('${pa.id}')">🏁 Cerrar parada${pend ? ' (' + pend + ' pendientes)' : ''}</button>`}
+        <a href="https://maps.google.com/?q=${mapsQ}" target="_blank" rel="noopener" class="btn-sm btn-azul">🗺️ Mapa</a>
+      </div>
+      <div style="margin-top:0.6rem;">${clientes}</div></div>`;
+  }).join('');
+}
+function armarMsgParada(pa, p) {
+  return armarMensaje(plantilla('paradaEnCamino'), { nombre: p.nombre, codigo: p.codigo, total: Number(p.total).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    lugar: pa.lugar, direccion: pa.direccion, horario: hTxt(pa.hora_desde) + ' a ' + hTxt(pa.hora_hasta) });
+}
+window.paradaCamino = async id => {
+  const pa = paradas.find(x => x.id === id); if (!pa) return;
+  if (!confirm('Vas a marcar esta parada como «en camino». Después podrás avisar a cada cliente por WhatsApp. ¿Continuar?')) return;
+  const { error } = await sb.rpc('rep_parada_accion', { p_token: token, p_parada_id: id, p_accion: 'camino' });
+  if (error) { alert(normErr(error)); return; }
+  await cargarParadas();
+  alert('Listo. Toca «💬 Avisar» en cada cliente para mandarle su mensaje de WhatsApp.');
+};
+window.avisarParada = (idPa, idPed) => {
+  const pa = paradas.find(x => x.id === idPa), p = pa && pa.pedidos.find(x => x.id === idPed); if (!p || !p.telefono) return;
+  abrirWhatsApp(p.telefono, armarMsgParada(pa, p));
+};
+window.paradaCerrar = async id => {
+  if (!confirm('¿Cerrar esta parada y pasar a la siguiente?')) return;
+  const { error } = await sb.rpc('rep_parada_accion', { p_token: token, p_parada_id: id, p_accion: 'cerrar' });
+  if (error) { alert(normErr(error)); return; }
+  await cargarParadas();
 };
 
 // ---------- Corte ----------
