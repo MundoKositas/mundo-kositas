@@ -1158,11 +1158,22 @@ async function cargarParadas() {
   try { const { data } = await sb.rpc('cat_paradas'); paradas = Array.isArray(data) ? data : []; } catch (e) { paradas = []; }
   if (paradaSel && !paradas.some(p => p.id === paradaSel && !p.lleno)) paradaSel = null;
 }
+// Solo se ofrecen las modalidades que tienen con qué atenderse: domicilio (si la empresa no lo apagó), recoger (si tiene horarios) y punto de entrega (si hay paradas).
+function modsDisponibles() {
+  const l = [];
+  if (cfg.ofrece_domicilio !== false) l.push('domicilio');
+  if (cfg.recoger_tienda) l.push('tienda');
+  if (paradas.length) l.push('ruta');
+  return l.length ? l : ['domicilio'];
+}
 function actualizarModalidades() {
-  $('grpModalidad').style.display = (cfg.recoger_tienda || paradas.length) ? '' : 'none';
-  $('btnModTienda').style.display = cfg.recoger_tienda ? '' : 'none';
-  $('btnModRuta').style.display = paradas.length ? '' : 'none';
-  if ((modalidad === 'tienda' && !cfg.recoger_tienda) || (modalidad === 'ruta' && !paradas.length)) modalidad = 'domicilio';
+  const l = modsDisponibles();
+  $('grpModalidad').style.display = (l.length > 1 || l[0] !== 'domicilio') ? '' : 'none';
+  $('btnModDom').style.display = l.includes('domicilio') ? '' : 'none';
+  $('btnModTienda').style.display = l.includes('tienda') ? '' : 'none';
+  $('btnModRuta').style.display = l.includes('ruta') ? '' : 'none';
+  $('grpModalidad').querySelector('.form-label').style.display = l.length > 1 ? '' : 'none';
+  if (!l.includes(modalidad)) modalidad = l[0];
   setModalidad(modalidad);
 }
 const fechaCorta = f => new Date(f + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -1174,7 +1185,7 @@ function pintarParadas() {
 }
 window.elegirParada = id => { paradaSel = id; pintarParadas(); actualizarResumenCheckout(); };
 window.setModalidad = m => {
-  modalidad = (m === 'tienda' && cfg.recoger_tienda) ? 'tienda' : (m === 'ruta' && paradas.length) ? 'ruta' : 'domicilio';
+  { const l = modsDisponibles(); modalidad = l.includes(m) ? m : l[0]; }
   const t = modalidad === 'tienda', r = modalidad === 'ruta';
   $('btnModDom').className = 'btn-sm ' + (t || r ? 'btn-sm-gris' : 'btn-sm-verde'); $('btnModTienda').className = 'btn-sm ' + (t ? 'btn-sm-verde' : 'btn-sm-gris'); $('btnModRuta').className = 'btn-sm ' + (r ? 'btn-sm-verde' : 'btn-sm-gris');
   $('bloqueDomicilio').style.display = (t || r) ? 'none' : '';
