@@ -1066,18 +1066,19 @@ window.abrirCheckout = () => {
   if (yaCerroHoy() && $('chkFecha').value === hoyISO()) { $('chkFecha').value = mananaISO(); mostrarToast('Ya cerramos entregas de hoy: tu pedido quedó para mañana 📅'); }
   actualizarHintHorario();
   actualizarResumenCheckout(); abrirModal('modalCheckout');
-  cargarVentanas();
-  refrescarCatalogo(true).then(() => { const antes = $('chkFecha').value; aplicarFechaMinima(); if ($('chkFecha').value !== antes) { $('chkHoraDesde').value = ''; $('chkHoraHasta').value = ''; cargarVentanas(); } actualizarResumenCheckout(); });
+  prepararFechaYVentanas();
+  refrescarCatalogo(true).then(() => { prepararFechaYVentanas(); });
 };
 // Fecha mínima de entrega = hoy + días del artículo sobre pedido que más tarda
 function aplicarFechaMinima() {
-  const min = fechaMinimaCarrito(), n = diasSobrePedidoCarrito(), f = $('chkFecha');
+  const minSP = fechaMinimaCarrito(), n = diasSobrePedidoCarrito(), f = $('chkFecha');
+  let min = minSP; if (fechaPrimera && fechaPrimera > min) min = fechaPrimera;
   f.min = min;
   if (!f.value || f.value < min) f.value = min;
   let av = $('chkAvisoPedido');
   if (!av) { av = document.createElement('div'); av.id = 'chkAvisoPedido'; av.className = 'aviso-pedido'; f.parentElement.appendChild(av); }
   av.style.display = n ? 'block' : 'none';
-  av.textContent = n ? '📦 Tu pedido incluye artículos sobre pedido. La entrega más pronto es el ' + new Date(min + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }) + '.' : '';
+  av.textContent = n ? '📦 Tu pedido incluye artículos sobre pedido. La entrega más pronto es el ' + new Date(minSP + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' }) + '.' : '';
 }
 // Domicilios guardados: solo se ofrecen en dispositivos ya verificados para ese teléfono
 let misDom = [];
@@ -1138,8 +1139,28 @@ async function cargarVentanas() {
   const f = $('chkFecha').value || hoyISO(), pedida = f;
   try { const { data } = await sb.rpc('cat_ventanas', { p_fecha: f }); if (pedida === ($('chkFecha').value || hoyISO())) ventDia = data || null; } catch (e) { ventDia = null; }
   pintarVentanas();
+  if (modoVentanas() && !avanzandoFecha && (ventDia.cerrado || !(ventDia.ventanas || []).some(v => !v.lleno))) {
+    avanzandoFecha = true;
+    try {
+      const { data: sig } = await sb.rpc('cat_primera_fecha', { p_desde: f });
+      if (sig && sig !== f) {
+        $('chkFecha').value = sig; $('chkHoraDesde').value = ''; $('chkHoraHasta').value = '';
+        mostrarToast('Ese día no hay horarios: te pasamos al primer día disponible 📅');
+        await cargarVentanas();
+      }
+    } catch (e) {}
+    avanzandoFecha = false;
+  }
 }
 const modoVentanas = () => !!(ventDia && ventDia.modo === 'ventanas');
+// Primera fecha con horario disponible: el selector de fecha no deja elegir una anterior, y si el día elegido no tiene reparto pasa solo al siguiente.
+let fechaPrimera = null, avanzandoFecha = false;
+async function ajustarPrimeraFecha() {
+  try { const { data } = await sb.rpc('cat_primera_fecha', { p_desde: fechaMinimaCarrito() }); fechaPrimera = data || null; } catch (e) { fechaPrimera = null; }
+  const antes = $('chkFecha').value; aplicarFechaMinima();
+  if ($('chkFecha').value !== antes) { $('chkHoraDesde').value = ''; $('chkHoraHasta').value = ''; }
+}
+async function prepararFechaYVentanas() { await ajustarPrimeraFecha(); await cargarVentanas(); actualizarResumenCheckout(); }
 function pintarVentanas() {
   const box = $('chkVentanasBox'), libre = $('chkHoraLibre');
   if (!modoVentanas()) { box.style.display = 'none'; libre.style.display = ''; actualizarHintHorario(); return; }
@@ -1192,7 +1213,7 @@ function actualizarHintHorario() {
   hint.textContent = e || (r ? `🕒 Horario de entrega ${r.dom ? 'domingos' : 'entre semana'}: ${r.desde} a ${r.hasta}` : '');
 }
 ['chkFecha', 'chkHoraDesde', 'chkHoraHasta'].forEach(id => $(id).addEventListener('change', actualizarHintHorario));
-$('chkFecha').addEventListener('change', () => { if (modoVentanas()) { $('chkHoraDesde').value = ''; $('chkHoraHasta').value = ''; } cargarVentanas(); });
+$('chkFecha').addEventListener('change', () => { { const mn = $('chkFecha').min; if (mn && $('chkFecha').value < mn) $('chkFecha').value = mn; } if (modoVentanas()) { $('chkHoraDesde').value = ''; $('chkHoraHasta').value = ''; } cargarVentanas(); });
 window.enviarPedido = async () => {
   const err = $('chkError'); err.classList.remove('show');
   const fallo = m => { err.textContent = m; err.classList.add('show'); err.scrollIntoView({ block: 'nearest' }); };
