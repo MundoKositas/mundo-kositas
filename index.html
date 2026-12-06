@@ -1075,7 +1075,7 @@ function costoEnvio() {
 window.detectarZona = () => { if ($('chkColonia').value) $('chkColoniaOtra').value = ''; actualizarResumenCheckout(); };
 window.abrirCheckout = () => {
   if (!carrito.length) return;
-  const u = pedidosCache[0];
+  const u = pedidosCache.find(p => p.colonia && !['RUTA', 'TIENDA'].includes(String(p.colonia).toUpperCase()) && String(p.domicilio || '').trim() && !/^RECOGE EN TIENDA/i.test(String(p.domicilio))) || null;
   if (u) { if (!$('chkNombre').value) $('chkNombre').value = u.nombre || ''; if (!$('chkDomicilio').value) $('chkDomicilio').value = u.domicilio || '';
     if (u.colonia && !$('chkColonia').value && ![...$('chkColonia').options].some(o => o.value === u.colonia)) $('chkColoniaOtra').value = u.colonia;
     else if (u.colonia && !$('chkColonia').value) $('chkColonia').value = u.colonia; }
