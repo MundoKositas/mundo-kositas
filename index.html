@@ -174,6 +174,7 @@ select.form-control{
 .prod-nombre{font-size:0.82rem;font-weight:800;color:var(--gris-dark);margin-bottom:0.2rem;
   line-height:1.3;}
 .prod-img{position:relative;}
+.badge-cant{position:absolute;top:6px;right:6px;min-width:28px;height:28px;padding:0 8px;border-radius:14px;background:var(--verde);color:#fff;font-weight:800;font-size:.9rem;display:none;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.35);z-index:3;}
 .badge-agotado{position:absolute;left:-6px;right:-6px;top:38%;transform:rotate(-10deg);background:#dc2626;color:#fff;font-weight:800;text-align:center;padding:5px 0;font-size:.95rem;letter-spacing:.06em;z-index:2;box-shadow:0 2px 6px rgba(0,0,0,.35);}
 .prod-card.agotado{opacity:.6;filter:grayscale(1);}
 .badge-pedido{position:absolute;left:6px;bottom:6px;right:6px;background:rgba(180,83,9,.93);color:#fff;font-size:.68rem;font-weight:800;line-height:1.2;text-align:center;border-radius:8px;padding:3px 6px;z-index:1;}
@@ -515,6 +516,15 @@ select.form-control{
         <label class="form-label">Teléfono WhatsApp *</label>
         <input type="tel" id="chkTel" class="form-control" placeholder="618 000 0000">
       </div>
+      <div class="form-group" id="grpModalidad" style="display:none;">
+        <label class="form-label">¿Cómo quieres recibir tu pedido?</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnModDom" class="btn-sm btn-sm-verde" style="padding:10px 14px;" onclick="setModalidad('domicilio')">🛵 A domicilio</button>
+          <button type="button" id="btnModTienda" class="btn-sm btn-sm-gris" style="padding:10px 14px;" onclick="setModalidad('tienda')">🏪 Recoger en tienda</button>
+        </div>
+        <div id="tiendaDir" style="display:none;margin-top:6px;font-size:.85rem;font-weight:700;color:var(--gris-dark);"></div>
+      </div>
+      <div id="bloqueDomicilio">
       <div class="form-group" id="grpMisDom" style="display:none;">
         <label class="form-label">Mis domicilios</label>
         <select id="chkMisDom" class="form-control" onchange="elegirMiDomicilio()"></select>
@@ -536,6 +546,7 @@ select.form-control{
         <label class="form-label">Otra colonia / No aparece la mía</label>
         <input type="text" id="chkColoniaOtra" class="form-control"
                placeholder="Escribe tu colonia">
+      </div>
       </div>
       <div class="form-group">
         <label class="form-label">Método de pago *</label>
@@ -565,11 +576,11 @@ select.form-control{
       </div>
 
       <div class="form-group">
-        <label class="form-label">Fecha de entrega</label>
+        <label class="form-label" id="lblFecha">Fecha de entrega</label>
         <input type="date" id="chkFecha" class="form-control">
       </div>
       <div class="form-group" id="chkVentanasBox" style="display:none;">
-        <label class="form-label">Horario de entrega</label>
+        <label class="form-label" id="lblHorario">Horario de entrega</label>
         <div id="chkVentanas" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
       </div>
       <div class="form-row" id="chkHoraLibre">
@@ -930,7 +941,7 @@ function renderProductos(arr, contId) {
     const ago = agot.has(a.id);
     const nVars = a.variantes.filter(v => v.nombre).length;
     return `<div class="prod-card ${ago ? 'agotado' : ''}" onclick="abrirProducto('${a.id}')">
-      <div class="prod-img">${ago ? '<div class="badge-agotado">AGOTADO</div>' : ''}${foto ? `<img src="${esc(foto)}" loading="lazy">` : phSinFoto('width:46%;height:46%;object-fit:contain;padding:0;opacity:.45;')}${disp ? '' : `<div class="badge-pedido">📦 Sobre pedido · entrega en ${textoDias(diasPedidoDe(a))}</div>`}</div>
+      <div class="prod-img"><span class="badge-cant" data-prod="${a.id}" style="display:${cantProdCarrito(a.id) ? 'flex' : 'none'};">${cantProdCarrito(a.id)}</span>${ago ? '<div class="badge-agotado">AGOTADO</div>' : ''}${foto ? `<img src="${esc(foto)}" loading="lazy">` : phSinFoto('width:46%;height:46%;object-fit:contain;padding:0;opacity:.45;')}${disp ? '' : `<div class="badge-pedido">📦 Sobre pedido · entrega en ${textoDias(diasPedidoDe(a))}</div>`}</div>
       <div class="prod-body"><div class="prod-nombre">${esc(a.nombre)}</div>
         ${nVars > 1 ? `<div class="prod-variantes">${nVars} opciones</div>` : ''}${estrellasHtml(a.id)}
         <div class="prod-precio">${rangoPrecio(a)}</div>
@@ -1014,7 +1025,11 @@ window.agregarAlCarrito = () => {
 };
 
 // ---------- Carrito ----------
-function guardarCarrito() { lsSet('mk_carrito', JSON.stringify(carrito)); actualizarBadgeCarrito(); }
+const cantProdCarrito = id => carrito.reduce((s, i) => s + (i.prodId === id ? i.cantidad : 0), 0);
+function actualizarBadgesProductos() {
+  document.querySelectorAll('.badge-cant').forEach(b => { const n = cantProdCarrito(b.dataset.prod); b.textContent = n; b.style.display = n ? 'flex' : 'none'; });
+}
+function guardarCarrito() { lsSet('mk_carrito', JSON.stringify(carrito)); actualizarBadgeCarrito(); actualizarBadgesProductos(); }
 function actualizarBadgeCarrito() {
   const n = carrito.reduce((s, i) => s + i.cantidad, 0), b = $('carritoCount');
   b.textContent = n; b.style.display = n ? 'inline-flex' : 'none';
@@ -1049,6 +1064,7 @@ function poblarColonias() {
 }
 function coloniaElegida() { return $('chkColonia').value || $('chkColoniaOtra').value.trim(); }
 function costoEnvio() {
+  if (modalidad === 'tienda') return 0;
   const col = norm(coloniaElegida());
   const z = (cfg.zonas || []).find(z => (z.colonias || []).some(c => norm(c) === col));
   return z ? Number(z.costo) : Number(cfg.envio_base || 35);
@@ -1066,7 +1082,9 @@ window.abrirCheckout = () => {
   if (yaCerroHoy() && $('chkFecha').value === hoyISO()) { $('chkFecha').value = mananaISO(); mostrarToast('Ya cerramos entregas de hoy: tu pedido quedó para mañana 📅'); }
   actualizarHintHorario();
   actualizarResumenCheckout(); abrirModal('modalCheckout');
-  prepararFechaYVentanas();
+  $('grpModalidad').style.display = cfg.recoger_tienda ? '' : 'none';
+  if (!cfg.recoger_tienda) modalidad = 'domicilio';
+  setModalidad(modalidad);
   refrescarCatalogo(true).then(() => { prepararFechaYVentanas(); });
 };
 // Fecha mínima de entrega = hoy + días del artículo sobre pedido que más tarda
@@ -1105,9 +1123,9 @@ window.elegirMiDomicilio = () => {
 function actualizarResumenCheckout() {
   const sub = subtotalCarrito(); envioActual = costoEnvio(); const total = sub + envioActual;
   $('zonaDetectada').style.display = coloniaElegida() ? 'block' : 'none';
-  $('zonaBadge').textContent = '🚚 Envío: ' + money(envioActual);
+  $('zonaBadge').textContent = '🚚 Envío: ' + money(envioActual); if (modalidad === 'tienda') $('zonaDetectada').style.display = 'none';
   $('chkResumen').innerHTML = `<div class="resumen-row"><span>Productos (${carrito.reduce((s, i) => s + i.cantidad, 0)})</span><span>${money(sub)}</span></div>
-    <div class="resumen-row"><span>Envío a domicilio</span><span>${money(envioActual)}</span></div>
+    <div class="resumen-row"><span>${modalidad === 'tienda' ? 'Recoger en tienda' : 'Envío a domicilio'}</span><span>${modalidad === 'tienda' ? 'Sin costo' : money(envioActual)}</span></div>
     <div class="resumen-row resumen-total"><span>Total</span><span>${money(total)}</span></div>`;
   const pg = Number($('chkPagaCon').value);
   $('chkCambio').textContent = (pg && pg >= total) ? 'Tu cambio: ' + money(pg - total) : '';
@@ -1133,16 +1151,26 @@ async function comprimirImagen(file, maxPx = 600, calidad = 0.8) {
   });
 }
 // Horarios por botón (Admin → Reparto → Horarios de entrega). Si la empresa no los configuró, todo sigue como siempre (hora libre).
-let ventDia = null;
+let ventDia = null, modalidad = 'domicilio';
+window.setModalidad = m => {
+  modalidad = (m === 'tienda' && cfg.recoger_tienda) ? 'tienda' : 'domicilio';
+  const t = modalidad === 'tienda';
+  $('btnModDom').className = 'btn-sm ' + (t ? 'btn-sm-gris' : 'btn-sm-verde'); $('btnModTienda').className = 'btn-sm ' + (t ? 'btn-sm-verde' : 'btn-sm-gris');
+  $('bloqueDomicilio').style.display = t ? 'none' : '';
+  $('tiendaDir').style.display = t ? 'block' : 'none'; $('tiendaDir').textContent = t ? '📍 Recoge en: ' + (cfg.direccion || 'nuestra tienda') : '';
+  $('lblFecha').textContent = t ? 'Fecha para recoger' : 'Fecha de entrega'; $('lblHorario').textContent = t ? 'Horario para recoger' : 'Horario de entrega';
+  $('chkHoraDesde').value = ''; $('chkHoraHasta').value = '';
+  prepararFechaYVentanas(); actualizarResumenCheckout();
+};
 const horaTxt = h => { const n = parseInt(String(h).slice(0, 2), 10); return (n % 12 || 12) + (n < 12 ? ' am' : ' pm'); };
 async function cargarVentanas() {
   const f = $('chkFecha').value || hoyISO(), pedida = f;
-  try { const { data } = await sb.rpc('cat_ventanas', { p_fecha: f }); if (pedida === ($('chkFecha').value || hoyISO())) ventDia = data || null; } catch (e) { ventDia = null; }
+  try { const { data } = await sb.rpc('cat_ventanas', { p_fecha: f, p_modalidad: modalidad }); if (pedida === ($('chkFecha').value || hoyISO())) ventDia = data || null; } catch (e) { ventDia = null; }
   pintarVentanas();
   if (modoVentanas() && !avanzandoFecha && (ventDia.cerrado || !(ventDia.ventanas || []).some(v => !v.lleno))) {
     avanzandoFecha = true;
     try {
-      const { data: sig } = await sb.rpc('cat_primera_fecha', { p_desde: f });
+      const { data: sig } = await sb.rpc('cat_primera_fecha', { p_desde: f, p_modalidad: modalidad });
       if (sig && sig !== f) {
         $('chkFecha').value = sig; $('chkHoraDesde').value = ''; $('chkHoraHasta').value = '';
         mostrarToast('Ese día no hay horarios: te pasamos al primer día disponible 📅');
@@ -1156,7 +1184,7 @@ const modoVentanas = () => !!(ventDia && ventDia.modo === 'ventanas');
 // Primera fecha con horario disponible: el selector de fecha no deja elegir una anterior, y si el día elegido no tiene reparto pasa solo al siguiente.
 let fechaPrimera = null, avanzandoFecha = false;
 async function ajustarPrimeraFecha() {
-  try { const { data } = await sb.rpc('cat_primera_fecha', { p_desde: fechaMinimaCarrito() }); fechaPrimera = data || null; } catch (e) { fechaPrimera = null; }
+  try { const { data } = await sb.rpc('cat_primera_fecha', { p_desde: fechaMinimaCarrito(), p_modalidad: modalidad }); fechaPrimera = data || null; } catch (e) { fechaPrimera = null; }
   const antes = $('chkFecha').value; aplicarFechaMinima();
   if ($('chkFecha').value !== antes) { $('chkHoraDesde').value = ''; $('chkHoraHasta').value = ''; }
 }
@@ -1220,8 +1248,8 @@ window.enviarPedido = async () => {
   const nombre = $('chkNombre').value.trim(), t = $('chkTel').value.replace(/\D/g, '').slice(-10), dom = $('chkDomicilio').value.trim(), col = coloniaElegida();
   if (nombre.length < 2) return fallo('Escribe tu nombre.');
   if (t.length !== 10) return fallo('Ingresa tu número de WhatsApp (10 dígitos).');
-  if (!dom) return fallo('Ingresa tu domicilio.');
-  if (!col) return fallo('Selecciona o escribe tu colonia.');
+  if (modalidad !== 'tienda' && !dom) return fallo('Ingresa tu domicilio.');
+  if (modalidad !== 'tienda' && !col) return fallo('Selecciona o escribe tu colonia.');
   if (($('chkFecha').value || hoyISO()) < fechaMinimaCarrito()) { aplicarFechaMinima(); return fallo('Por tus artículos sobre pedido, la entrega más pronto es el ' + fechaMinimaCarrito() + '. Elige esa fecha o una posterior.'); }
   const eh = errorHorario(); if (eh) { actualizarHintHorario(); return fallo(eh); }
   const metodo = $('chkMetodo').value, total = subtotalCarrito() + costoEnvio();
@@ -1233,14 +1261,14 @@ window.enviarPedido = async () => {
     let comprobante = null; const f = $('chkComprobante').files[0];
     if (metodo === 'transferencia' && f) { try { comprobante = await comprimirImagen(f); } catch(e) {} }
     const { data, error } = await sb.rpc('cat_crear_pedido', { p: {
-      nombre, telefono: t, domicilio: dom, colonia: col, metodo_pago: metodo, paga_con: pagaCon, comprobante,
+      nombre, telefono: t, domicilio: modalidad === 'tienda' ? '' : dom, colonia: modalidad === 'tienda' ? '' : col, modalidad, metodo_pago: metodo, paga_con: pagaCon, comprobante,
       fecha_entrega: $('chkFecha').value || null, hora_desde: $('chkHoraDesde').value || null, hora_hasta: $('chkHoraHasta').value || null,
       notas: $('chkNotas').value.trim(), nip_tokens: nipTokens(), items: carrito.map(i => ({ variante_id: i.varianteId, cantidad: i.cantidad })) } });
     if (error) throw error;
     pixelEvento('Purchase', { content_type:'product', content_ids: carrito.map(i=>i.varianteId), num_items: carrito.reduce((n,i)=>n+i.cantidad,0), value: Number(data.total)||total, currency:'MXN' });
     tel = t; lsSet('mk_tel', tel); if (data.token) agregarLista('mk_tokens', data.token); $('headerSaludo').textContent = '📱 ' + tel;
     const resumen = (data.items || []).map(i => `${i.cantidad} x ${i.nombre}`).join('\n');
-    const msg = `Hola, acabo de hacer el pedido ${data.codigo} en el catálogo 🛍️\n${resumen}\nTotal: ${money(data.total)} (envío ${money(data.costo_envio)})\nPago: ${metodo === 'efectivo' ? 'efectivo' : 'transferencia'}\nMi nombre: ${nombre}`;
+    const msg = `Hola, acabo de hacer el pedido ${data.codigo} en el catálogo 🛍️\n${resumen}\nTotal: ${money(data.total)} (envío ${money(data.costo_envio)})\nPago: ${metodo === 'efectivo' ? 'efectivo' : 'transferencia'}\nMi nombre: ${nombre}${modalidad === 'tienda' ? '\n🏪 Paso a recoger a la tienda' : ''}`;
     $('exitoCodigo').textContent = data.codigo;
     $('exitoWa').href = 'https://wa.me/52' + String(cfg.telefono || '').replace(/\D/g, '') + '?text=' + encodeURIComponent(msg);
     carrito = []; guardarCarrito(); cerrarModal('modalCheckout'); abrirModal('modalExito');
